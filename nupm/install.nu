@@ -274,12 +274,11 @@ def git-clone [
     }
 
     if ($revision | is-not-empty) {
-        {
+        do {
             cd $directory
-            try {
-                git checkout $revision
-            } catch {
-                throw-error $'Error checking out revision ($revision)'
+            let checkout = git checkout $revision | complete
+            if $checkout.exit_code != 0 {
+                throw-error $'Error checking out revision ($revision)' $checkout.stderr
             }
         }
     }

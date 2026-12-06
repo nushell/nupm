@@ -96,11 +96,12 @@ export def install-from-local-registry [] {
         $env.NUPM_GIT_CLONE_ARGS = [
             "--reference-if-able"
             ($DIRNAME | path join ".." | path expand)
-            "--revision"
-            (git rev-parse HEAD)
         ]
 
+        # The registry requests main; do not override it with a detached clone.
         nupm install spam_git
+        assert installed [modules spam_git]
+        assert installed [scripts script.nu]
     }
 }
 
@@ -354,5 +355,71 @@ export def registry-describe [] {
         }
 
         assert ("Registry 'non-existent-registry' not found" in $describe_result)
+    }
+}
+
+# Use two local commits so the requested revision differs from the default HEAD.
+# No remote repository, global Git configuration, or user shell configuration.
+def git-revision-fixture [] {
+    let source = $env.NUPM_TEMP | path join source
+    mkdir $source
+    do {
+        cd $source
+        git init --initial-branch=main | ignore
+        git remote add origin $source
+        {name: revision_fixture, type: module, version: "0.0.1", description: "Local test fixture", license: MIT}
+        | to nuon | save nupm.nuon
+        mkdir revision_fixture
+        'export def marker [] { "A" }' | save revision_fixture/mod.nu
+        "A" | save revision_fixture/marker.txt
+        git add . | ignore
+        git -c user.name="Nupm test fixture" -c user.email="fixture@example.invalid" commit -m "Fixture A" | ignore
+        let revision = git rev-parse HEAD | str trim
+        "B" | save --force revision_fixture/marker.txt
+        git add . | ignore
+        git -c user.name="Nupm test fixture" -c user.email="fixture@example.invalid" commit -m "Fixture B" | ignore
+        let normalized = $source | str replace --all '\' '/'
+        let url = "file://" + (if ($normalized | str starts-with '/') { $normalized } else { '/' + $normalized })
+        {source: $source, url: $url, revision: $revision, head: (git rev-parse HEAD | str trim)}
+    }
+}
+
+def publish-revision-fixture [fixture: record, revision: string] {
+    let registry = $env.NUPM_TEMP | path join registry.nuon
+    touch $registry
+    do {
+        cd $fixture.source
+        nupm publish $registry --git --info {url: $fixture.url, revision: $revision} --path "." --save
+    }
+    $registry
+}
+
+export def install-pinned-git-revision [] {
+    with-test-env {
+        let fixture = git-revision-fixture
+        assert ($fixture.revision != $fixture.head)
+        let registry = publish-revision-fixture $fixture $fixture.revision
+        nupm install revision_fixture --registry $registry --no-confirm
+        let installed = $env.NUPM_HOME | path join modules revision_fixture marker.txt
+        assert equal (open --raw $installed) "A"
+        let cloned = ls ($env.NUPM_CACHE | path join git) | where type == dir | get name
+        assert equal ($cloned | length) 1
+        do {
+            cd ($cloned | first)
+            assert equal (git rev-parse HEAD | str trim) $fixture.revision
+        }
+    }
+}
+
+export def install-invalid-git-revision [] {
+    with-test-env {
+        let fixture = git-revision-fixture
+        let registry = publish-revision-fixture $fixture "missing-test-revision"
+        let out = try {
+            nupm install revision_fixture --registry $registry --no-confirm
+            "should not reach here"
+        } catch {|err| $err.msg }
+        assert ("Error cloning repository" in $out)
+        assert (not ($env.NUPM_HOME | path join modules revision_fixture | path exists))
     }
 }
