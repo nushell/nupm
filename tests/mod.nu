@@ -402,9 +402,10 @@ export def install-pinned-git-revision [] {
         nupm install revision_fixture --registry $registry --no-confirm
         let installed = $env.NUPM_HOME | path join modules revision_fixture marker.txt
         assert equal (open --raw $installed) "A"
-        let cloned = glob ($env.NUPM_CACHE | path join git "*") | first
+        let cloned = ls ($env.NUPM_CACHE | path join git) | where type == dir | get name
+        assert equal ($cloned | length) 1
         do {
-            cd $cloned
+            cd ($cloned | first)
             assert equal (git rev-parse HEAD | str trim) $fixture.revision
         }
     }
